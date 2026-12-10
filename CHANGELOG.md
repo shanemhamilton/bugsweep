@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verification while rejecting escaping, broken, cyclic, absolute, and `.git` links.
 - Make preflight scope and state writes atomic, and prevent terminal commands from
   reporting completion when preflight is incomplete or the scope manifest is unsafe.
+- Move hosted macOS CI and its strict native-runner evidence contract to `macos-15`.
 
 ## [0.8.0] - 2026-10-11
 

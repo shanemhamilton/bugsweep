@@ -289,6 +289,6 @@ def test_quality_gate_is_session_pure_and_requires_real_evidence() -> None:
 def test_quality_workflow_uses_fixed_runner_and_tool_versions() -> None:
     text = (ROOT / ".github" / "workflows" / "quality.yml").read_text(encoding="utf-8")
     assert "ubuntu-24.04" in text
-    assert "macos-14" in text
+    assert "macos-15" in text
     assert "pytest==9.0.3" in text
     assert "jsonschema==4.26.0" in text

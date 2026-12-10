@@ -4,9 +4,9 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>bugsweep — the bug hunt that runs all night</title>
-<meta name="description" content="Bugsweep v0.8.0 investigates runtime bugs in bounded slices with local priority evidence, adversarial review, and executable proof for fixes. For Claude Code and Codex." />
+<meta name="description" content="Bugsweep v0.8.1 investigates runtime bugs in bounded slices with local priority evidence, adversarial review, and executable proof for fixes. For Claude Code and Codex." />
 <meta property="og:title" content="bugsweep — the bug hunt that runs all night" />
-<meta property="og:description" content="New in v0.8.0: bounded investigation slices, exact audit history, and context tied to the audited checkout. Local evidence guides the hunt; fixes still require review and executable proof." />
+<meta property="og:description" content="Bugsweep v0.8.1 adds safer ledger handling, in-repository symlink verification, and atomic preflight completion checks to bounded investigations." />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="https://shanemhamilton.github.io/bugsweep/" />
 <meta property="og:image" content="https://shanemhamilton.github.io/bugsweep/og-image.png" />
@@ -15,7 +15,7 @@
 <meta property="og:image:alt" content="bugsweep — It hunts the bugs while you sleep. An adversarial AI bug-hunting fleet for Claude Code and Codex." />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="bugsweep — the bug hunt that runs all night" />
-<meta name="twitter:description" content="Bugsweep v0.8.0: bounded investigation slices, exact audit history, and adversarial review for Claude Code and Codex." />
+<meta name="twitter:description" content="Bugsweep v0.8.1: bounded investigations with safer ledger handling, symlink verification, and atomic preflight completion checks." />
 <meta name="twitter:image" content="https://shanemhamilton.github.io/bugsweep/og-image.png" />
 <meta name="theme-color" content="#0B1020" />
 <style>
@@ -331,11 +331,11 @@
           View on GitHub
         </a>
         <a class="btn btn-ghost" href="#install">Install the skill</a>
-        <a class="btn btn-ghost" href="https://github.com/shanemhamilton/bugsweep/releases/tag/v0.8.0">What’s new in v0.8.0</a>
+        <a class="btn btn-ghost" href="https://github.com/shanemhamilton/bugsweep/releases/tag/v0.8.1">Release notes v0.8.1</a>
       </div>
       <div class="badges">
         <span class="badge"><span class="dot brass"></span>Claude Code &amp; Codex</span>
-        <span class="badge"><span class="dot safe"></span>v0.8.0 · bounded investigation</span>
+        <span class="badge"><span class="dot safe"></span>v0.8.1 · safer investigations</span>
         <span class="badge"><span class="dot safe"></span>No telemetry</span>
         <span class="badge"><span class="dot safe"></span>MIT licensed</span>
       </div>
@@ -718,24 +718,24 @@
 <section class="install" id="install" aria-labelledby="install-h2">
   <div class="wrap">
     <span class="eyebrow" style="justify-content:center">Get started</span>
-    <h2 id="install-h2" style="margin-top:.9rem">Install v0.8.0. Start with detection.</h2>
+    <h2 id="install-h2" style="margin-top:.9rem">Install v0.8.1. Start with detection.</h2>
     <p>Requires <b>Python 3.12+</b> and <code class="kbd">jsonschema==4.26.0</code>.
       The installer checks these prerequisites without installing them. Download and inspect
       the script, then choose Claude Code, Codex, or both.</p>
 
     <div class="cmd">
       <span class="prompt">$</span>
-      <code id="installcmd">curl -fsSL https://raw.githubusercontent.com/shanemhamilton/bugsweep/v0.8.0/install.sh -o /tmp/bugsweep-install.sh</code>
+      <code id="installcmd">curl -fsSL https://raw.githubusercontent.com/shanemhamilton/bugsweep/v0.8.1/install.sh -o /tmp/bugsweep-install.sh</code>
       <button class="copy" id="copybtn" type="button" aria-label="Copy download command" aria-live="polite">COPY</button>
     </div>
     <p class="fine-note">After inspecting the downloaded script, run:</p>
     <div class="cmd" style="margin-top:1rem">
       <span class="prompt">$</span>
-      <code>bash /tmp/bugsweep-install.sh --claude --version v0.8.0</code>
+      <code>bash /tmp/bugsweep-install.sh --claude --version v0.8.1</code>
     </div>
     <p class="fine-note">Replace <code class="kbd">--claude</code> with <code class="kbd">--codex</code>
       or <code class="kbd">--all</code> to choose the host. Both the script and payload above are pinned
-      to <a href="https://github.com/shanemhamilton/bugsweep/releases/tag/v0.8.0">v0.8.0</a>.
+      to <a href="https://github.com/shanemhamilton/bugsweep/releases/tag/v0.8.1">v0.8.1</a>.
       For the latest stable release, use the <a href="https://github.com/shanemhamilton/bugsweep#install">current install instructions</a>.
       <code class="kbd">--edge</code> explicitly selects development main.</p>
 
