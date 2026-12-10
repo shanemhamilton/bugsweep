@@ -40,9 +40,9 @@ bash /tmp/bugsweep/install.sh --claude
 # or --codex / --all
 ```
 
-The current installer defaults to the latest non-draft, non-prerelease stable release,
-resolves its exact commit, and records installation provenance. The full checkout
-provides the installer helper files. Use `--version v0.8.1` for an exact release
+The current installer selects the highest numeric release tag, resolves its exact
+commit, and records installation provenance. The full checkout provides the installer
+helper files. Use `--version v0.8.1` for an exact release
 or `--edge` to explicitly select current main. To pin the bootstrap checkout too,
 clone the matching tag instead of `main` above and pass the same `--version` flag.
 See the [published releases](https://github.com/shanemhamilton/bugsweep/releases).
