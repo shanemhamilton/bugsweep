@@ -35,15 +35,16 @@ uncalibrated; repeated model reviews do not establish statistical independence.
 Download and inspect the installer, then choose a host:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/shanemhamilton/bugsweep/main/install.sh -o /tmp/bugsweep-install.sh
-bash /tmp/bugsweep-install.sh --claude
+git clone --depth 1 --branch main https://github.com/shanemhamilton/bugsweep.git /tmp/bugsweep
+bash /tmp/bugsweep/install.sh --claude
 # or --codex / --all
 ```
 
-The current installer defaults to the latest non-draft, non-prerelease stable release,
-resolves its exact commit, and records installation provenance. Use `--version v0.8.0`
-for an exact release or `--edge` to explicitly select current main. The downloaded
-installer itself should also be pinned and reviewed when reproducible bootstrap matters.
+The current installer selects the highest numeric release tag, resolves its exact
+commit, and records installation provenance. The full checkout provides the installer
+helper files. Use `--version v0.8.1` for an exact release
+or `--edge` to explicitly select current main. To pin the bootstrap checkout too,
+clone the matching tag instead of `main` above and pass the same `--version` flag.
 See the [published releases](https://github.com/shanemhamilton/bugsweep/releases).
 
 `CLAUDE_SKILLS_DIR` controls the Claude skills root. `CODEX_DIR` controls the Codex root,

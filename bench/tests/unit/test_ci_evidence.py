@@ -18,8 +18,8 @@ SOURCE_COMMIT = "a" * 40
 JOBS = [
     "ubuntu-24.04 / Python 3.12",
     "ubuntu-24.04 / Python 3.13",
-    "macos-14 / Python 3.12",
-    "macos-14 / Python 3.13",
+    "macos-15 / Python 3.12",
+    "macos-15 / Python 3.13",
 ]
 
 
@@ -85,7 +85,7 @@ def test_rejects_cross_repository_commit_attempt_and_incomplete_matrix() -> None
     receipt["run"]["run_attempt"] = 1
     receipt["jobs"].pop()
     reasons = validate_ci_receipt(receipt, repository=REPOSITORY, workflow_path=WORKFLOW_PATH, source_commit=SOURCE_COMMIT)
-    assert {"run_head_repository_mismatch", "run_source_commit_mismatch", "run_attempt_mismatch", "missing_job:macos-14 / Python 3.13"} <= set(reasons)
+    assert {"run_head_repository_mismatch", "run_source_commit_mismatch", "run_attempt_mismatch", "missing_job:macos-15 / Python 3.13"} <= set(reasons)
 
 
 def test_rejects_duplicate_matrix_job_even_if_one_copy_passes() -> None:

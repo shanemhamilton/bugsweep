@@ -14,7 +14,7 @@ from typing import Any
 
 REQUIRED_JOBS = frozenset(
     f"{os_name} / Python {python}"
-    for os_name in ("ubuntu-24.04", "macos-14")
+    for os_name in ("ubuntu-24.04", "macos-15")
     for python in ("3.12", "3.13")
 )
 FULL_GIT_GATE = "Full Git-backed CI contract"

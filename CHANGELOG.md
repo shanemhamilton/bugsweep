@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-10
+
+### Fixed
+
+- Handle empty confirmed-ledger counts without failing under strict shell mode.
+- Allow canonical relative in-repository symlinks in worktree and merged-tree
+  verification while rejecting escaping, broken, cyclic, absolute, and `.git` links.
+- Make preflight scope and state writes atomic, and prevent terminal commands from
+  reporting completion when preflight is incomplete or the scope manifest is unsafe.
+- Move hosted macOS CI and its strict native-runner evidence contract to `macos-15`.
+
 ## [0.8.0] - 2026-10-11
 
 ### Changed
@@ -369,7 +380,8 @@ unattended.
 - **Version-pinned installs.** `install.sh --version vX.Y.Z` checks out a tagged
   release instead of tracking `main`.
 
-[Unreleased]: https://github.com/shanemhamilton/bugsweep/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/shanemhamilton/bugsweep/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/shanemhamilton/bugsweep/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/shanemhamilton/bugsweep/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/shanemhamilton/bugsweep/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/shanemhamilton/bugsweep/compare/v0.6.0...v0.7.0
