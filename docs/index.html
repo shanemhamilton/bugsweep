@@ -725,17 +725,18 @@
 
     <div class="cmd">
       <span class="prompt">$</span>
-      <code id="installcmd">curl -fsSL https://raw.githubusercontent.com/shanemhamilton/bugsweep/v0.8.1/install.sh -o /tmp/bugsweep-install.sh</code>
+      <code id="installcmd">git clone --depth 1 --branch v0.8.1 https://github.com/shanemhamilton/bugsweep.git /tmp/bugsweep</code>
       <button class="copy" id="copybtn" type="button" aria-label="Copy download command" aria-live="polite">COPY</button>
     </div>
     <p class="fine-note">After inspecting the downloaded script, run:</p>
     <div class="cmd" style="margin-top:1rem">
       <span class="prompt">$</span>
-      <code>bash /tmp/bugsweep-install.sh --claude --version v0.8.1</code>
+      <code>bash /tmp/bugsweep/install.sh --claude --version v0.8.1</code>
     </div>
     <p class="fine-note">Replace <code class="kbd">--claude</code> with <code class="kbd">--codex</code>
       or <code class="kbd">--all</code> to choose the host. Both the script and payload above are pinned
       to <a href="https://github.com/shanemhamilton/bugsweep/releases/tag/v0.8.1">v0.8.1</a>.
+      Clone the full repository so the installer can use its adjacent helper files.
       For the latest stable release, use the <a href="https://github.com/shanemhamilton/bugsweep#install">current install instructions</a>.
       <code class="kbd">--edge</code> explicitly selects development main.</p>
 
