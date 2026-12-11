@@ -51,9 +51,9 @@ See the [published releases](https://github.com/shanemhamilton/bugsweep/releases
 including its skills and registration file. Updates preserve uncommitted edits to the
 installed config and require the checkout to match the installation record. Older installs
 created before installation records are recognized by the official Git origin and published
-commit history. The installer leaves unrecognized checkouts, locally committed changes,
-and unrelated file edits in place. Failed multi-host installs report prior successes and
-the failed destination.
+commit history. The installer leaves unrecognized checkouts, unrelated file edits, and
+local Git history in place, including personal branches, local tags, and stashes. Failed
+multi-host installs report prior successes and the failed destination.
 
 `/bugsweep --update` runs the updater belonging to the active installation. It preserves
 that installation's custom root; it does not silently switch to another host's default

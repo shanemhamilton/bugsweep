@@ -53,8 +53,36 @@ validate_stage() {
   actual="$(git -C "$stage" rev-parse HEAD)"; [ "$actual" = "$EXPECTED_COMMIT" ] || fail "staged commit does not match expected commit"
   [ ! -f "$stage/config/bugsweep.config.json" ] || python3 -c 'import json,sys;json.load(open(sys.argv[1]))' "$stage/config/bugsweep.config.json" || fail "staged config is invalid JSON"
 }
+verify_existing_refs() {
+  local dest="$1" stage="$2" refs default_branch reflog ref oid upstream tips="" unpublished
+  if ! refs="$(git --no-replace-objects -C "$dest" for-each-ref --format='%(refname) %(objectname)')" ||
+     ! default_branch="$(git -C "$stage" symbolic-ref HEAD)" ||
+     ! reflog="$(git --no-replace-objects -C "$dest" reflog show --all --format='%H')"; then
+    printf '%s\n' 'could not read Git refs or reflogs'
+    return 1
+  fi
+  while read -r ref oid; do
+    [ -n "$ref" ] || continue
+    case "$ref" in
+      "$default_branch"|refs/remotes/origin/*) tips+="$oid"$'\n'; continue ;;
+      refs/tags/*)
+        if upstream="$(git -C "$stage" rev-parse --quiet --verify "$ref")" && [ "$oid" = "$upstream" ]; then continue; fi
+        ;;
+    esac
+    printf 'local Git ref %s would be lost\n' "$ref"
+    return 1
+  done <<< "$refs"
+  tips+="$reflog"
+  if [ -n "$tips" ]; then
+    if ! unpublished="$(git --no-replace-objects -C "$stage" rev-list --max-count=1 --stdin --not --all 2>/dev/null <<< "$tips")" ||
+       [ -n "$unpublished" ]; then
+      printf '%s\n' 'Git ref tips or reflog commits are unavailable upstream'
+      return 1
+    fi
+  fi
+}
 stage_source() {
-  local stage="$1" legacy_head="$2" dest="$3" upstream_refs
+  local stage="$1" legacy_head="$2" dest="$3" upstream_refs ref_error
   git clone --quiet --no-checkout "$REPO_URL" "$stage" || fail "could not stage source"
   if [ -n "$legacy_head" ]; then
     # Prove the checkout predates installer metadata before a shallow fetch can hide ancestors.
@@ -65,6 +93,10 @@ stage_source() {
       rm -rf "$stage"
       fail "refusing to replace a non-managed install at $dest: no metadata or verifiable legacy checkout"
     fi
+  fi
+  if [ -d "$dest/.git" ] && ! ref_error="$(verify_existing_refs "$dest" "$stage")"; then
+    rm -rf "$stage"
+    fail "refusing to replace an install with local Git history at $dest: $ref_error"
   fi
   if [ "$CHANNEL" = edge ]; then git -C "$stage" fetch --quiet --depth=1 origin "$EXPECTED_COMMIT" || fail "could not fetch expected edge commit"
   else git -C "$stage" fetch --quiet --depth=1 origin "refs/tags/$SELECTED_TAG:refs/tags/$SELECTED_TAG" || fail "could not fetch expected release tag"; fi

@@ -60,6 +60,21 @@ teardown() {
   [ ! -e "$CLAUDE_SKILLS_DIR/bugsweep" ]
 }
 
+@test "installer upgrades after the official branch advances" {
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -eq 0 ]
+  dest="$CLAUDE_SKILLS_DIR/bugsweep"
+  printf '{"custom":true}\n' > "$dest/config/bugsweep.config.json"
+  printf '0.7.1\n' > "$REMOTE/VERSION"
+  git -C "$REMOTE" commit -qam next
+  git -C "$REMOTE" -c tag.gpgSign=false tag v0.7.1
+
+  run bash "$ROOT/install.sh" --claude --version v0.7.1
+  [ "$status" -eq 0 ]
+  [ "$(cat "$dest/VERSION")" = '0.7.1' ]
+  [ "$(cat "$dest/config/bugsweep.config.json")" = '{"custom":true}' ]
+}
+
 @test "real installer refuses unrelated edits without overwriting them" {
   run bash "$ROOT/install.sh" --codex --version v0.7.0
   [ "$status" -eq 0 ]
@@ -102,6 +117,80 @@ teardown() {
   [[ "$output" == *"HEAD differs from recorded commit"* ]]
   [ "$(git -C "$dest" rev-parse HEAD)" = "$original_head" ]
   [ "$(cat "$dest/config/bugsweep.config.json")" = '{"custom":true}' ]
+}
+
+@test "active updater preserves a saved branch while HEAD matches the installation record" {
+  run bash "$ROOT/install.sh" --codex --version v0.7.0
+  [ "$status" -eq 0 ]
+  dest="$CODEX_DIR/skills/bugsweep"
+  recorded_head="$(git -C "$dest" rev-parse HEAD)"
+  git -C "$dest" checkout -qb personal-notes
+  printf 'Saved notes\n' > "$dest/notes.txt"
+  git -C "$dest" add notes.txt
+  git -C "$dest" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm notes
+  git -C "$dest" checkout -q --detach "$recorded_head"
+
+  run bash "$dest/scripts/update-install.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'refs/heads/personal-notes'* ]]
+  [ "$(git -C "$dest" show personal-notes:notes.txt)" = 'Saved notes' ]
+  [ "$(git -C "$dest" rev-parse HEAD)" = "$recorded_head" ]
+}
+
+@test "installer preserves a stash in an otherwise clean checkout" {
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -eq 0 ]
+  dest="$CLAUDE_SKILLS_DIR/bugsweep"
+  printf '{"saved":true}\n' > "$dest/config/bugsweep.config.json"
+  git -C "$dest" -c user.name=fixture -c user.email=fixture@example.invalid stash push -qm config
+
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'refs/stash'* ]]
+  [ "$(git -C "$dest" show refs/stash:config/bugsweep.config.json)" = '{"saved":true}' ]
+}
+
+@test "installer preserves a local tag even when its commit is already published" {
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -eq 0 ]
+  dest="$CLAUDE_SKILLS_DIR/bugsweep"
+  git -C "$dest" -c tag.gpgSign=false tag local-config-base
+
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'refs/tags/local-config-base'* ]]
+  git -C "$dest" show-ref --verify refs/tags/local-config-base
+}
+
+@test "installer checks that a tracking ref's commit exists upstream" {
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -eq 0 ]
+  dest="$CLAUDE_SKILLS_DIR/bugsweep"
+  recorded_head="$(git -C "$dest" rev-parse HEAD)"
+  git -C "$dest" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm local --allow-empty
+  saved_head="$(git -C "$dest" rev-parse HEAD)"
+  git -C "$dest" update-ref refs/remotes/origin/main "$saved_head"
+  git -C "$dest" checkout -q --detach "$recorded_head"
+
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'Git ref tips or reflog commits are unavailable upstream'* ]]
+  [ "$(git -C "$dest" rev-parse refs/remotes/origin/main)" = "$saved_head" ]
+}
+
+@test "installer preserves a detached commit that is only in the reflog" {
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -eq 0 ]
+  dest="$CLAUDE_SKILLS_DIR/bugsweep"
+  recorded_head="$(git -C "$dest" rev-parse HEAD)"
+  git -C "$dest" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm local --allow-empty
+  saved_head="$(git -C "$dest" rev-parse HEAD)"
+  git -C "$dest" checkout -q --detach "$recorded_head"
+
+  run bash "$ROOT/install.sh" --claude --version v0.7.0
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'Git ref tips or reflog commits are unavailable upstream'* ]]
+  [ "$(git -C "$dest" rev-parse 'HEAD@{1}')" = "$saved_head" ]
 }
 
 @test "installer upgrades a legacy Bugsweep checkout and registration with its local config" {
