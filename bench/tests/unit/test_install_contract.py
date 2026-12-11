@@ -8,10 +8,48 @@ import pytest
 from scripts.installer_helper import (
     copy_config,
     failure_payload,
+    main,
     recover_transaction,
     registration_content,
     write_transaction,
 )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({}, ""),
+        ({"schema_version": True}, "invalid install metadata schema"),
+        ({"host": "claude"}, "install metadata does not match this host and root"),
+        ({"root": "/elsewhere"}, "install metadata does not match this host and root"),
+        ({"canonical_root": "/elsewhere"}, "install metadata does not match this host and root"),
+        ({"commit": "b" * 40}, "HEAD differs from recorded commit"),
+        ({"tag": "v0.0.1"}, "install metadata does not match the installed version"),
+        ({"selected_channel": "edge", "tag": "main"}, ""),
+        ({"selected_channel": "edge", "tag": "v0.8.1"}, "install metadata does not match the installed version"),
+        ({"version": "0.0.1"}, "install metadata does not match the installed version"),
+    ],
+)
+def test_verify_install_metadata(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], overrides: dict[str, object], error: str
+) -> None:
+    head = "a" * 40
+    root = str(tmp_path)
+    metadata = {
+        "schema_version": 1,
+        "host": "codex",
+        "root": root,
+        "canonical_root": root,
+        "selected_channel": "stable",
+        "tag": "v0.8.1",
+        "commit": head,
+        "version": "0.8.1",
+    }
+    (tmp_path / "VERSION").write_text("0.8.1\n", encoding="utf-8")
+    (tmp_path / "install-metadata.json").write_text(json.dumps(metadata | overrides), encoding="utf-8")
+
+    assert main(["installer_helper.py", "verify-install", root, "codex", head]) == (1 if error else 0)
+    assert capsys.readouterr().err.strip() == error
 
 
 ROOT = Path(__file__).resolve().parents[3]

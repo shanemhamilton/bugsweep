@@ -54,29 +54,56 @@ validate_stage() {
   [ ! -f "$stage/config/bugsweep.config.json" ] || python3 -c 'import json,sys;json.load(open(sys.argv[1]))' "$stage/config/bugsweep.config.json" || fail "staged config is invalid JSON"
 }
 stage_source() {
-  local parent="$1" stage
-  stage="$(mktemp -d "$parent/.${SKILL_NAME}.stage.XXXXXX")" || fail "could not create sibling staging directory"
+  local stage="$1" legacy_head="$2" dest="$3" upstream_refs
   git clone --quiet --no-checkout "$REPO_URL" "$stage" || fail "could not stage source"
+  if [ -n "$legacy_head" ]; then
+    # Prove the checkout predates installer metadata before a shallow fetch can hide ancestors.
+    if ! upstream_refs="$(git -C "$stage" for-each-ref --format='%(refname)' --contains "$legacy_head" refs/remotes/origin/main refs/tags 2>/dev/null)" ||
+       [ -z "$upstream_refs" ] ||
+       ! git -C "$stage" cat-file -e "$legacy_head:install.sh" 2>/dev/null ||
+       git -C "$stage" cat-file -e "$legacy_head:scripts/installer_helper.py" 2>/dev/null; then
+      rm -rf "$stage"
+      fail "refusing to replace a non-managed install at $dest: no metadata or verifiable legacy checkout"
+    fi
+  fi
   if [ "$CHANNEL" = edge ]; then git -C "$stage" fetch --quiet --depth=1 origin "$EXPECTED_COMMIT" || fail "could not fetch expected edge commit"
   else git -C "$stage" fetch --quiet --depth=1 origin "refs/tags/$SELECTED_TAG:refs/tags/$SELECTED_TAG" || fail "could not fetch expected release tag"; fi
   git -C "$stage" checkout --quiet --detach "$EXPECTED_COMMIT" || fail "could not check out expected commit"
   validate_stage "$stage"
   printf '\n/install-metadata.json\n' >> "$stage/.git/info/exclude"
-  printf '%s\n' "$stage"
 }
 assert_clean_existing() {
-  CONFIG_SOURCE=""; [ ! -e "$1" ] && return
-  [ -d "$1/.git" ] || fail "refusing to replace a non-managed install at $1"
-  local line path status
+  local dest="$1" host="$2" metadata="$1/install-metadata.json" top origin head error working_status line path status
+  CONFIG_SOURCE=""; LEGACY_HEAD=""
+  [ ! -L "$dest" ] || fail "refusing to replace a non-managed install at $dest"
+  [ -e "$dest" ] || return 0
+  if [ ! -d "$dest/.git" ] || [ -L "$dest/.git" ] ||
+     ! top="$(git -C "$dest" rev-parse --show-toplevel)" || [ "$top" != "$dest" ]; then
+    fail "refusing to replace a non-managed install at $dest"
+  fi
+  if ! origin="$(git -C "$dest" config --local --get-all remote.origin.url)" || [ "$origin" != "$REPO_URL" ]; then
+    fail "refusing to replace a non-managed install at $dest: unexpected Git origin"
+  fi
+  head="$(git -C "$dest" rev-parse --verify 'HEAD^{commit}')" || fail "could not verify existing install HEAD at $dest"
+  if [ -e "$metadata" ] || [ -L "$metadata" ]; then
+    if [ ! -f "$metadata" ] || [ -L "$metadata" ]; then
+      fail "refusing to replace a non-managed install at $dest: invalid install metadata file"
+    fi
+    error="$(python3 "$SCRIPT_ROOT/scripts/installer_helper.py" verify-install "$dest" "$host" "$head" 2>&1)" || fail "refusing to replace a non-managed install at $dest: $error"
+  else
+    LEGACY_HEAD="$head"
+  fi
+  working_status="$(git -C "$dest" status --porcelain --untracked-files=all)" || fail "could not verify existing install status at $dest"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
+    if [ "$line" = '?? install-metadata.json' ] && [ -z "$LEGACY_HEAD" ]; then continue; fi
     status="${line:0:2}"; path="${line#?? }"
-    case "$status" in ' M'|'M '|'MM') ;; *) fail "refusing to replace a modified install at $1";; esac
-    [ "$path" = config/bugsweep.config.json ] || fail "refusing to replace a modified install at $1"
-    [ -z "$CONFIG_SOURCE" ] || fail "refusing to replace a modified install at $1"
-    CONFIG_SOURCE="$1/$path"
+    case "$status" in ' M'|'M '|'MM') ;; *) fail "refusing to replace a modified install at $dest";; esac
+    [ "$path" = config/bugsweep.config.json ] || fail "refusing to replace a modified install at $dest"
+    [ -z "$CONFIG_SOURCE" ] || fail "refusing to replace a modified install at $dest"
+    CONFIG_SOURCE="$dest/$path"
   done <<EOF
-$(git -C "$1" status --porcelain --untracked-files=all)
+$working_status
 EOF
   [ -z "$CONFIG_SOURCE" ] || [ -f "$CONFIG_SOURCE" ] || fail "custom config is not a regular file"
 }
@@ -127,7 +154,9 @@ install_host() {
   if [ "$host" = codex ]; then mkdir -p "$codex_root"; codex_root="$(CDPATH='' cd -- "$codex_root" && pwd -P)"; dest="$codex_root/skills/$SKILL_NAME"; fi
   parent="$(dirname "$dest")"; mkdir -p "$parent"; parent="$(CDPATH='' cd -- "$parent" && pwd -P)"; dest="$parent/$SKILL_NAME"
   FAILED_HOST="$host"; FAILED_ROOT="$dest"; RECOVERY_HINT=""
-  recover_pending "$dest"; assert_clean_existing "$dest"; stage="$(stage_source "$parent")"
+  recover_pending "$dest"; assert_clean_existing "$dest" "$host"
+  stage="$(mktemp -d "$parent/.${SKILL_NAME}.stage.XXXXXX")" || fail "could not create sibling staging directory"
+  stage_source "$stage" "$LEGACY_HEAD" "$dest"
   if [ -n "$CONFIG_SOURCE" ]; then python3 "$SCRIPT_ROOT/scripts/installer_helper.py" copy-config "$CONFIG_SOURCE" "$stage/config/bugsweep.config.json" || fail "custom config is invalid"; validate_stage "$stage"; fi
   [ -e "$dest" ] && original_exists=true
   backup="$parent/.${SKILL_NAME}.backup.$$"; journal="$parent/.${SKILL_NAME}.install-recovery.json"; RECOVERY_HINT="$journal"

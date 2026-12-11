@@ -48,13 +48,17 @@ clone the matching tag instead of `main` above and pass the same `--version` fla
 See the [published releases](https://github.com/shanemhamilton/bugsweep/releases).
 
 `CLAUDE_SKILLS_DIR` controls the Claude skills root. `CODEX_DIR` controls the Codex root,
-including its skills and registration file. Updates preserve local configuration, refuse
-unrelated modified installed files, and use recoverable staged replacement. Failed
-multi-host installs report prior successes and the failed destination.
+including its skills and registration file. Updates preserve uncommitted edits to the
+installed config and require the checkout to match the installation record. Older installs
+created before installation records are recognized by the official Git origin and published
+commit history. The installer leaves unrecognized checkouts, locally committed changes,
+and unrelated file edits in place. Failed multi-host installs report prior successes and
+the failed destination.
 
 `/bugsweep --update` runs the updater belonging to the active installation. It preserves
 that installation's custom root; it does not silently switch to another host's default
-copy. Update before starting a run, then invoke the skill again.
+copy. Use a fresh installer checkout as shown above to apply the ownership checks when
+upgrading from v0.8.1 or earlier. Update before starting a run, then invoke the skill again.
 
 ## Use
 
