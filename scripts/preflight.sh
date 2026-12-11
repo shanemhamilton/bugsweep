@@ -239,27 +239,34 @@ _bsw_mark_preflight_incomplete() {
   mv -f -- "$tmp" "$marker"
 }
 
+# Git's NUL-delimited listing supplies the raw paths. The scope text and
+# recon's shell fallback use newline and tab delimiters.
+_bsw_list_scope_paths() {
+  local LC_ALL=C path
+  git "$@" | while IFS= read -r -d '' path; do
+    case "$path" in
+      *[[:cntrl:]]*)
+        printf '[bugsweep] scope cannot represent control characters in tracked path: %q\n' "$path" >&2
+        return 1
+        ;;
+    esac
+    printf '%s\n' "$path" || return 1
+  done
+}
+
 # Freeze the exact tracked-file scope and source inventory atomically BEFORE
 # exposing run state, acquiring leases, or creating branches/worktrees.
 _bsw_write_frozen_scope() {
   local repo="$1" tree_ref="$2"
-  local _err=0
-  if [ "$bs_scope" = "." ]; then
-    _bsw_atomic_write_stdout "${run_dir}/scope-files.txt" \
-      git -C "$repo" --literal-pathspecs ls-tree -r --name-only "$tree_ref" \
-      || _err=1
-  else
-    _bsw_atomic_write_stdout "${run_dir}/scope-files.txt" \
-      git -C "$repo" --literal-pathspecs ls-tree -r --name-only "$tree_ref" -- "$bs_scope" \
-      || _err=1
-  fi
-  if [ "$_err" -eq 0 ]; then
-    _bsw_atomic_write_stdout "${run_dir}/source-files.nul" \
-      git -C "$repo" --literal-pathspecs ls-tree -r -z --name-only "$tree_ref" \
-      || _err=1
-  fi
-  if [ "$_err" -ne 0 ] \
-    || [ ! -f "${run_dir}/scope-files.txt" ] || [ -L "${run_dir}/scope-files.txt" ] \
+  shift 2
+  [ "$bs_scope" = "." ] || set -- "$bs_scope"
+  _bsw_atomic_write_stdout "${run_dir}/scope-files.txt" \
+    _bsw_list_scope_paths -C "$repo" --literal-pathspecs ls-tree -r -z --name-only "$tree_ref" -- "$@" \
+    || return 1
+  _bsw_atomic_write_stdout "${run_dir}/source-files.nul" \
+    git -C "$repo" --literal-pathspecs ls-tree -r -z --name-only "$tree_ref" \
+    || return 1
+  if [ ! -f "${run_dir}/scope-files.txt" ] || [ -L "${run_dir}/scope-files.txt" ] \
     || [ ! -f "${run_dir}/source-files.nul" ] || [ -L "${run_dir}/source-files.nul" ]; then
     return 1
   fi
@@ -269,6 +276,10 @@ _bsw_write_frozen_scope() {
 }
 
 _bsw_mark_preflight_incomplete setup
+if ! _bsw_write_frozen_scope "$target_root" "$orig_head"; then
+  rm -rf "$run_dir" 2>/dev/null || true
+  die "Could not freeze tracked-file scope."
+fi
 
 # --- Persist run state + acquire this run's lease (bugsweep-p74) --------------
 # Factored into a function so BOTH modes can call it, but at DIFFERENT points
@@ -341,10 +352,6 @@ if [ "$bs_worktree" = "yes" ]; then
   mkdir -p "${recorded_worktrees_root}"
   stash_ref="none"
 
-  if ! _bsw_write_frozen_scope "$target_root" "$orig_head"; then
-    rm -rf "$run_dir" 2>/dev/null || true
-    die "scope contains no tracked files: $bs_scope"
-  fi
   if [ -n "${_PREFLIGHT_TEST_PRE_STATE_HOOK:-}" ]; then
     eval "$_PREFLIGHT_TEST_PRE_STATE_HOOK"
   fi
@@ -417,11 +424,6 @@ else
     fi
   fi
 
-  if ! _bsw_write_frozen_scope "$target_root" "$orig_head"; then
-    rm -rf "$run_dir" 2>/dev/null || true
-    [ "$stash_ref" != "none" ] && git stash pop >/dev/null 2>&1 || true
-    die "scope contains no tracked files: $bs_scope"
-  fi
   if [ -n "${_PREFLIGHT_TEST_PRE_STATE_HOOK:-}" ]; then
     eval "$_PREFLIGHT_TEST_PRE_STATE_HOOK"
   fi

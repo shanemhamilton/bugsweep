@@ -73,18 +73,24 @@ assert d['schema_version'] == 1
 
 @test "recon-plan.sh: accepts the file list on stdin (no FILE_LIST_PATH arg)" {
   local file_list="${BATS_TMP}/files.txt"
+  local unicode_path=$'module1/line\342\200\250separator.py'
   _make_large_file_list "$file_list" 10
+  printf '%s\n' "$unicode_path" >> "$file_list"
 
   run bash -c "cat '${file_list}' | bash '${RECON_PLAN_SH}' '${RUN_DIR}'"
   [ "$status" -eq 0 ]
 
   local plan="${RUN_DIR}/recon-plan.json"
   [ -f "$plan" ]
-  python3 -c "
+  python3 - "$plan" "$unicode_path" <<'PY'
 import json
-d = json.load(open('${plan}'))
-assert d['files_in_scope'] == 12, d['files_in_scope']
-"
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    plan = json.load(handle)
+assert plan["files_in_scope"] == 13, plan
+assert sys.argv[2] in [path for batch in plan["batches"] for path in batch["files"]], plan
+PY
 }
 
 # This is the literal acceptance criterion: "simulate interruption: just don't

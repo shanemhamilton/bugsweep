@@ -11,9 +11,8 @@
 #
 # Usage:
 #   recon-plan.sh <RUN_DIR> [FILE_LIST_PATH]
-#     FILE_LIST_PATH: a file with one repo-relative path per line (the caller
-#     produces this via `git ls-files`, per the existing exclude_globs
-#     convention). If omitted, reads the file list from stdin.
+#     FILE_LIST_PATH: a file with one literal repo-relative path per LF-delimited
+#     line. If omitted, reads the file list from stdin.
 # Writes: <RUN_DIR>/recon-plan.json
 # Prints: RECON_PLAN=<path>
 #
@@ -103,7 +102,7 @@ import sys
 sys.path.insert(0, os.environ["BUGSWEEP_ROOT"])
 from bench.scorer.recon_plan import build_plan  # noqa: E402
 
-files = [f for f in os.environ.get("FILES_RAW", "").splitlines() if f.strip()]
+files = [f for f in os.environ.get("FILES_RAW", "").split("\n") if f]
 try:
     excludes = json.loads(os.environ.get("EXCLUDES_JSON") or "[]")
     if not isinstance(excludes, list):

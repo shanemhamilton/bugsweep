@@ -366,6 +366,7 @@ BUGSWEEP_MODE=detect-only
 BUGSWEEP_WORKTREE=${killed_wt}
 ENV
   touch "${killed_run_dir}/ledger.jsonl"
+  git -C "$killed_wt" ls-files > "${killed_run_dir}/scope-files.txt"
   _seed_recon_and_finding "$killed_run_dir" "killed.txt" "$killed_wt"
 
   local leases="${REPO}/.bugsweep/state/leases"

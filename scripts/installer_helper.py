@@ -53,6 +53,25 @@ def registration_content(existing: str, skill_root: str) -> str:
     return existing[:start] + block + existing[start + len(legacy) :]
 
 
+def verify_install_metadata(root: Path, host: str, head: str) -> None:
+    """Require the installer record to identify this host checkout and its commit."""
+    data = json.loads((root / "install-metadata.json").read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
+        raise ValueError("invalid install metadata schema")
+    if data.get("host") != host or data.get("root") != str(root) or data.get("canonical_root") != str(root):
+        raise ValueError("install metadata does not match this host and root")
+    if data.get("commit") != head:
+        raise ValueError("HEAD differs from recorded commit")
+    version = (root / "VERSION").read_text(encoding="utf-8").replace("\n", "")
+    channel, tag = data.get("selected_channel"), data.get("tag")
+    if channel == "edge":
+        valid_tag = tag == "main"
+    else:
+        valid_tag = channel in ("stable", "exact") and isinstance(tag, str) and tag.removeprefix("v") == version
+    if not version or data.get("version") != version or not valid_tag:
+        raise ValueError("install metadata does not match the installed version")
+
+
 def copy_config(source: Path, destination: Path) -> None:
     """Copy the one user-configurable file only after validating its JSON."""
     data = source.read_text(encoding="utf-8")
@@ -189,6 +208,13 @@ def recover_transaction(journal: Path, expected_destination: Path | None = None)
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 5 and argv[1] == "verify-install":
+        try:
+            verify_install_metadata(Path(argv[2]), argv[3], argv[4])
+        except (OSError, ValueError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        return 0
     if len(argv) == 11 and argv[1] == "failure-json":
         try:
             print(json.dumps(failure_payload(Path(argv[2]), Path(argv[3]), host=argv[4], root=argv[5], channel=argv[6], tag=argv[7], commit=argv[8], journal=argv[9], reason=argv[10]), sort_keys=True))

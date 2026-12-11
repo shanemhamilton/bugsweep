@@ -8,6 +8,7 @@
 # bugsweep-p74: see scripts/preflight.sh header for the full design rationale.
 
 PREFLIGHT_SH="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/scripts/preflight.sh"
+RECON_PLAN_SH="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/scripts/recon-plan.sh"
 FINALIZE_SH="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/scripts/finalize.sh"
 CLOSEOUT_SH="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/scripts/closeout.sh"
 STATE_SH="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/scripts/state.sh"
@@ -120,6 +121,46 @@ teardown() {
   local run_dir
   run_dir="$(echo "$output" | sed -n 's/^RUN_DIR=//p')"
   grep -qx 'src/in.txt' "${run_dir}/scope-files.txt"
+}
+
+@test "preflight --worktree: recon plans the exact non-ASCII path and its size" {
+  local scope="café.py" run_dir
+  git -C "$REPO" config core.precomposeUnicode true
+  git -C "$REPO" config core.quotePath true
+  printf 'pass\n' > "${REPO}/${scope}"
+  git -C "$REPO" add -- "$scope"
+  git -C "$REPO" commit -q -m 'add non-ASCII scope fixture'
+
+  run bash "$PREFLIGHT_SH" --worktree --mode detect --scope "$scope"
+  [ "$status" -eq 0 ]
+  run_dir="$(echo "$output" | sed -n 's/^RUN_DIR=//p')"
+  run bash "$RECON_PLAN_SH" "$run_dir" < "${run_dir}/scope-files.txt"
+  [ "$status" -eq 0 ]
+  python3 - "${run_dir}/recon-plan.json" "$scope" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    plan = json.load(handle)
+batch, = plan["batches"]
+assert batch["files"] == [sys.argv[2]], batch
+assert batch["size_status"] == "known", batch
+assert batch["byte_count"] == 5, batch
+assert plan["missing_size_files"] == [], plan
+PY
+  printf '%s\n' "$scope" | cmp - "${run_dir}/scope-files.txt"
+}
+
+@test "preflight --worktree: rejects control characters in scoped filenames before branch creation" {
+  local path=$'two\nlines.py'
+  printf 'pass\n' > "${REPO}/${path}"
+  git -C "$REPO" add -- "$path"
+  git -C "$REPO" commit -q -m 'add multiline scope fixture'
+
+  run bash "$PREFLIGHT_SH" --worktree
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"control characters in tracked path"* ]]
+  [ -z "$(git -C "$REPO" branch --list 'bugsweep/*')" ]
 }
 
 @test "preflight --worktree: rejects an empty path scope before branch creation" {
