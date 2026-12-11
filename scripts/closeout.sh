@@ -50,6 +50,7 @@ fi
 run_id="${BUGSWEEP_RUN_ID:-$BUGSWEEP_TS}"
 block_dir="${BUGSWEEP_REPO_ROOT}/.bugsweep/state/closeout-blocked"
 block_file="${block_dir}/${run_id}.json"
+python3 -B "$_lifecycle_py" init "$run_dir" PENDING_CLOSEOUT >/dev/null
 mkdir -p "$block_dir"
 write_block() {
   local state="$1"
@@ -59,7 +60,6 @@ write_block() {
     "$(_bsw_json_escape "$state")" > "$block_file"
 }
 write_block "INCOMPLETE_CLEANUP"
-python3 -B "$_lifecycle_py" init "$run_dir" PENDING_CLOSEOUT >/dev/null
 
 # Recorded closeout is also destructive. Validate the whole deterministic
 # summary before either outcome can remove an exact branch/worktree.
@@ -81,7 +81,7 @@ PY
 finish_closeout() {
   rm -f "$block_file"
   rmdir "$block_dir" 2>/dev/null || true
-  if ! grep -q '"event":"closeout"' "${run_dir}/ledger.jsonl" 2>/dev/null; then
+  if ! grep -Fq "\"event\":\"closeout\",\"outcome\":\"${disposition}\"" "${run_dir}/ledger.jsonl" 2>/dev/null; then
     printf '{"event":"closeout","outcome":"%s","branch_removed":true,"worktree_removed":true}\n' "$disposition" >> "${run_dir}/ledger.jsonl"
   fi
   echo "OUTCOME=$disposition"
@@ -96,10 +96,47 @@ finish_closeout() {
   exit 0
 }
 
+verify_aborted_resources_absent() {
+  python3 - "$BUGSWEEP_BRANCH" "$BUGSWEEP_WORKTREE" <<'PY'
+import os, pathlib, subprocess, sys
+
+ref = f"refs/heads/{sys.argv[1]}"
+worktree = pathlib.Path(sys.argv[2]).resolve() if sys.argv[2] else None
+refs = subprocess.check_output(["git", "for-each-ref", "--format=%(refname)", ref])
+if os.fsencode(ref) in refs.splitlines():
+    raise SystemExit("owned branch remains after aborted cleanup")
+if worktree is not None and os.path.lexists(sys.argv[2]):
+    raise SystemExit("owned worktree remains after aborted cleanup")
+entries = subprocess.check_output(["git", "worktree", "list", "--porcelain", "-z"]).split(b"\0")
+for entry in entries:
+    if entry == b"branch " + os.fsencode(ref) or (
+        worktree is not None and entry.startswith(b"worktree ")
+        and pathlib.Path(os.fsdecode(entry[len(b"worktree "):])).resolve() == worktree
+    ):
+        raise SystemExit("owned worktree remains registered after aborted cleanup")
+PY
+}
+
 # A crash after durable disposition but before blocker removal leaves only
 # bookkeeping. Never attempt branch/worktree removal again in this case.
 if terminal_state="$(python3 -B "$_lifecycle_py" terminal "$run_dir" 2>/dev/null)"; then
+  case "$terminal_state" in
+    ABORTED_PREFLIGHT|LEGACY_ABORTED_PREFLIGHT)
+      [ "$outcome" = recorded ] || die "aborted run requires recorded closeout"
+      verify_aborted_resources_absent
+      disposition="ABORTED_PREFLIGHT"
+      preflight_error="${preflight_error:-preflight was aborted}"
+      finish_closeout reconcile
+      ;;
+  esac
   [ "$terminal_state" = "$disposition" ] || die "terminal outcome disagrees with requested closeout"
+  finish_closeout reconcile
+fi
+
+if [ "$disposition" = ABORTED_PREFLIGHT ] \
+    && { [ -e "${run_dir}/terminal-receipt.json" ] || [ -L "${run_dir}/terminal-receipt.json" ]; }; then
+  verify_aborted_resources_absent
+  python3 -B "$_lifecycle_py" reclassify-legacy-abort "$run_dir" confirmed >/dev/null
   finish_closeout reconcile
 fi
 

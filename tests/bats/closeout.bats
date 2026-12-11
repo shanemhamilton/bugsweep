@@ -145,6 +145,81 @@ _write_summary() {
   [ -n "$(git branch --list "$BRANCH")" ]
 }
 
+@test "closeout: upgrades a legacy false completion and admits the next preflight" {
+  local legacy_run legacy_id legacy_branch block receipt original_receipt
+  rm -f "${REPO}/.bugsweep/state/closeout-blocked/${RUN_ID}.json"
+  cd "$REPO"
+  run env _PREFLIGHT_TEST_POST_SETUP_HOOK='exit 77' bash "${ROOT}/scripts/preflight.sh" --worktree
+  [ "$status" -eq 77 ]
+  legacy_run="$(find "${REPO}/.bugsweep" -maxdepth 1 -type d -name 'run-*')"
+  legacy_id="$("$REAL_PYTHON" "${ROOT}/scripts/_terminal_lifecycle.py" get "$legacy_run" BUGSWEEP_RUN_ID)"
+  legacy_branch="$("$REAL_PYTHON" "${ROOT}/scripts/_terminal_lifecycle.py" get "$legacy_run" BUGSWEEP_BRANCH)"
+  run bash "${ROOT}/scripts/finalize.sh" "$legacy_run"
+  [ "$status" -eq 0 ]
+
+  # Generate the exact v0.8.1 receipt and absence observation using the
+  # equivalent completed-closeout path, then restore the interruption marker.
+  mv "${legacy_run}/.preflight-incomplete" "$TMP/interrupted"
+  run bash "$CLOSEOUT_SH" "$legacy_run" recorded
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q '^OUTCOME=COMPLETED_RECORDED$'
+  mv "$TMP/interrupted" "${legacy_run}/.preflight-incomplete"
+  receipt="${legacy_run}/terminal-receipt.json"
+  original_receipt="$TMP/original-receipt.json"
+  cp "$receipt" "$original_receipt"
+  block="${REPO}/.bugsweep/state/closeout-blocked/${legacy_id}.json"
+
+  git branch "$legacy_branch" "$ORIG"
+  run bash "$CLOSEOUT_SH" "$legacy_run" recorded
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -q 'owned branch remains after aborted cleanup'
+  [ -n "$(git branch --list "$legacy_branch")" ]
+  [ -e "$block" ]
+  git branch -d "$legacy_branch"
+
+  "$REAL_PYTHON" - "$receipt" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+data = json.loads(path.read_text())
+data["identity"]["BUGSWEEP_ORIG_HEAD"] = "0" * 40
+path.write_text(json.dumps(data))
+PY
+  run bash "$CLOSEOUT_SH" "$legacy_run" recorded
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -q 'terminal marker/receipt disagreement'
+  [ -e "$block" ]
+  cp "$original_receipt" "$receipt"
+
+  run bash "$CLOSEOUT_SH" "$legacy_run" recorded
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q '^OUTCOME=ABORTED_PREFLIGHT$'
+  cmp "$receipt" "$original_receipt"
+  [ ! -e "$block" ]
+
+  rm "${legacy_run}/.preflight-incomplete" "$receipt"
+  run bash "$CLOSEOUT_SH" "$legacy_run" recorded
+  [ "$status" -ne 0 ]
+  [[ "$output" != *OUTCOME=* ]]
+  [ -e "$block" ]
+  cp "$original_receipt" "$receipt"
+
+  run bash "$CLOSEOUT_SH" "$legacy_run" recorded
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q '^OUTCOME=ABORTED_PREFLIGHT$'
+  [ ! -e "$block" ]
+  run bash "${ROOT}/scripts/run-status.sh" "$legacy_run" --json
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q '"status": "invalid"'
+
+  run bash "${ROOT}/scripts/preflight.sh" --worktree
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q '^PREFLIGHT_OK'
+  [ -n "$(git branch --list "$BRANCH")" ]
+}
+
 @test "closeout: unlanded action without tracker receipt stays blocked and recoverable" {
   printf 'fix\n' >> "${WT}/app.txt"
   git -C "$WT" add app.txt
