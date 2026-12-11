@@ -88,6 +88,63 @@ _write_summary() {
   echo "$output" | grep -q 'OUTCOME=COMPLETED_RECORDED'
 }
 
+@test "closeout: interrupted preflight is cleaned up without a completed outcome" {
+  local aborted_run aborted_branch aborted_wt aborted_id
+  rm -f "${REPO}/.bugsweep/state/closeout-blocked/${RUN_ID}.json"
+  cd "$REPO"
+  run env _PREFLIGHT_TEST_POST_SETUP_HOOK='exit 77' bash "${ROOT}/scripts/preflight.sh" --worktree
+  [ "$status" -eq 77 ]
+  aborted_run="$(find "${REPO}/.bugsweep" -maxdepth 1 -type d -name 'run-*')"
+  [ -f "${aborted_run}/.preflight-incomplete" ]
+  aborted_id="$("$REAL_PYTHON" "${ROOT}/scripts/_terminal_lifecycle.py" get "$aborted_run" BUGSWEEP_RUN_ID)"
+  aborted_branch="$("$REAL_PYTHON" "${ROOT}/scripts/_terminal_lifecycle.py" get "$aborted_run" BUGSWEEP_BRANCH)"
+  aborted_wt="$("$REAL_PYTHON" "${ROOT}/scripts/_terminal_lifecycle.py" get "$aborted_run" BUGSWEEP_WORKTREE)"
+  [ -d "$aborted_wt" ]
+  run bash "${ROOT}/scripts/finalize.sh" "$aborted_run"
+  [ "$status" -eq 0 ]
+
+  run bash "$CLOSEOUT_SH" "$aborted_run" recorded
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q '^OUTCOME=ABORTED_PREFLIGHT$'
+  [ ! -e "${aborted_run}/terminal-receipt.json" ]
+  [ ! -e "${REPO}/.bugsweep/state/closeout-blocked/${aborted_id}.json" ]
+  [ ! -d "$aborted_wt" ]
+  [ -z "$(git branch --list "$aborted_branch")" ]
+  [ -d "$WT" ]
+  [ -n "$(git branch --list "$BRANCH")" ]
+
+  run bash "$CLOSEOUT_SH" "$aborted_run" recorded
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q '^OUTCOME=ABORTED_PREFLIGHT$'
+  run bash "${ROOT}/scripts/run-status.sh" "$aborted_run" --json
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q '"status": "invalid"'
+
+  rm "${aborted_run}/.preflight-incomplete"
+  run bash "${ROOT}/scripts/run-status.sh" "$aborted_run" --json
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q 'preflight was aborted'
+}
+
+@test "closeout: preflight interrupted before creating resources clears its blocker" {
+  local aborted_run aborted_id
+  rm -f "${REPO}/.bugsweep/state/closeout-blocked/${RUN_ID}.json"
+  cd "$REPO"
+  run env _PREFLIGHT_TEST_PRE_ADD_HOOK='exit 77' bash "${ROOT}/scripts/preflight.sh" --worktree
+  [ "$status" -eq 77 ]
+  aborted_run="$(find "${REPO}/.bugsweep" -maxdepth 1 -type d -name 'run-*')"
+  aborted_id="$("$REAL_PYTHON" "${ROOT}/scripts/_terminal_lifecycle.py" get "$aborted_run" BUGSWEEP_RUN_ID)"
+  run bash "${ROOT}/scripts/finalize.sh" "$aborted_run"
+  [ "$status" -eq 0 ]
+  run bash "$CLOSEOUT_SH" "$aborted_run" recorded
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q '^OUTCOME=ABORTED_PREFLIGHT$'
+  [ ! -e "${aborted_run}/terminal-receipt.json" ]
+  [ ! -e "${REPO}/.bugsweep/state/closeout-blocked/${aborted_id}.json" ]
+  [ -d "$WT" ]
+  [ -n "$(git branch --list "$BRANCH")" ]
+}
+
 @test "closeout: unlanded action without tracker receipt stays blocked and recoverable" {
   printf 'fix\n' >> "${WT}/app.txt"
   git -C "$WT" add app.txt

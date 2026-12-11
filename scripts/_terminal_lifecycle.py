@@ -23,18 +23,17 @@ class LifecycleError(ValueError):
 MARKER = "closeout-marker.json"
 RECEIPT = "terminal-receipt.json"
 ABSENCE = "absence-observation.json"
-STAGES = (
+ABORTED_PREFLIGHT = "ABORTED_PREFLIGHT"
+_NONTERMINAL = (
     "PENDING_FINALIZATION",
     "PENDING_CLOSEOUT",
     "READY_FOR_CLEANUP",
     "WORKTREE_REMOVED",
     "BRANCH_REMOVED",
     "RECEIPT_PENDING",
-    "COMPLETED_LANDED",
-    "COMPLETED_RECORDED",
 )
-_NONTERMINAL = STAGES[:6]
-_TERMINAL = STAGES[6:]
+_TERMINAL = ("COMPLETED_LANDED", "COMPLETED_RECORDED")
+STAGES = (*_NONTERMINAL, *_TERMINAL, ABORTED_PREFLIGHT)
 _STATE_KEYS = frozenset(
     {
         "BUGSWEEP_TS", "BUGSWEEP_RUN_ID", "BUGSWEEP_RUN_DIR", "BUGSWEEP_REPO_ROOT",
@@ -201,7 +200,7 @@ def advance_closeout(run_dir: Path, state: dict[str, str], stage: str) -> dict[s
     current = marker["stage"]
     if current == stage:
         return marker
-    if current in _TERMINAL:
+    if current not in _NONTERMINAL:
         raise LifecycleError("terminal lifecycle cannot advance")
     if stage not in _NONTERMINAL:
         raise LifecycleError("terminal receipt must be written separately")
@@ -216,6 +215,7 @@ def advance_closeout(run_dir: Path, state: dict[str, str], stage: str) -> dict[s
 def write_terminal_receipt(run_dir: Path, state: dict[str, str], outcome: str) -> dict[str, Any]:
     run_dir = _run_dir(run_dir)
     _state_for_run(run_dir, state)
+    _require_preflight_scope(run_dir)
     marker = _marker(run_dir, state)
     if marker["stage"] != "RECEIPT_PENDING" or outcome not in _TERMINAL:
         raise LifecycleError("terminal receipt requires RECEIPT_PENDING")
@@ -230,6 +230,24 @@ def write_terminal_receipt(run_dir: Path, state: dict[str, str], outcome: str) -
     marker["stage"] = outcome
     _write_json(run_dir / MARKER, marker)
     return receipt
+
+
+def record_preflight_abort(run_dir: Path, state: dict[str, str]) -> dict[str, Any]:
+    run_dir = _run_dir(run_dir)
+    _state_for_run(run_dir, state)
+    try:
+        _require_preflight_scope(run_dir)
+    except LifecycleError:
+        pass
+    else:
+        raise LifecycleError("preflight abort requires incomplete setup or invalid scope")
+    marker = _marker(run_dir, state)
+    if marker["stage"] != "RECEIPT_PENDING" or os.path.lexists(run_dir / RECEIPT):
+        raise LifecycleError("preflight abort requires clean receipt-pending state")
+    _verify_absence(run_dir, state)
+    marker["stage"] = ABORTED_PREFLIGHT
+    _write_json(run_dir / MARKER, marker)
+    return marker
 
 
 def record_absence_observation(run_dir: Path, state: dict[str, str]) -> dict[str, Any]:
@@ -257,12 +275,25 @@ def recover_absent_resources(run_dir: Path, state: dict[str, str], *, worktree_a
     run_dir = _run_dir(run_dir)
     _state_for_run(run_dir, state)
     marker = _marker(run_dir, state)
-    if marker["stage"] in _TERMINAL:
+    if marker["stage"] not in _NONTERMINAL:
         return marker
     while marker["stage"] in {"PENDING_FINALIZATION", "PENDING_CLOSEOUT", "READY_FOR_CLEANUP", "WORKTREE_REMOVED"}:
         next_stage = _NONTERMINAL[_NONTERMINAL.index(marker["stage"]) + 1]
         marker = advance_closeout(run_dir, state, next_stage)
     return marker
+
+
+def _verify_absence(run_dir: Path, state: dict[str, str]) -> None:
+    observation = _read_json(run_dir / ABSENCE, {"schema_version", "identity", "branch_absent", "worktree_absent"})
+    worktree = state.get("BUGSWEEP_WORKTREE", "")
+    if (
+        (worktree and os.path.lexists(worktree))
+        or observation["schema_version"] != 1
+        or observation["identity"] != _identity(state)
+        or observation["branch_absent"] is not True
+        or observation["worktree_absent"] is not True
+    ):
+        raise LifecycleError("invalid or contradicted cleanup absence")
 
 
 def reconcile_closeout(run_dir: Path, state: dict[str, str]) -> dict[str, Any]:
@@ -271,16 +302,16 @@ def reconcile_closeout(run_dir: Path, state: dict[str, str]) -> dict[str, Any]:
     marker = _marker(run_dir, state)
     receipt_path = run_dir / RECEIPT
     if marker["stage"] in _TERMINAL:
+        _require_preflight_scope(run_dir)
         receipt = _read_json(receipt_path, {"schema_version", "outcome", "identity"})
-        observation = _read_json(run_dir / ABSENCE, {"schema_version", "identity", "branch_absent", "worktree_absent"})
-        worktree = state.get("BUGSWEEP_WORKTREE", "")
-        if (worktree and os.path.lexists(worktree)) or (receipt["schema_version"] != 1 or receipt["outcome"] != marker["stage"]
-                or receipt["identity"] != _identity(state) or observation.get("schema_version") != 1
-                or observation.get("identity") != _identity(state) or observation.get("branch_absent") is not True
-                or observation.get("worktree_absent") is not True):
+        if (receipt["schema_version"] != 1 or receipt["outcome"] != marker["stage"]
+                or receipt["identity"] != _identity(state)):
             raise LifecycleError("terminal marker/receipt disagreement")
-    elif receipt_path.exists():
+        _verify_absence(run_dir, state)
+    elif os.path.lexists(receipt_path):
         raise LifecycleError("receipt exists before terminal marker")
+    elif marker["stage"] == ABORTED_PREFLIGHT:
+        _verify_absence(run_dir, state)
     return marker
 
 
@@ -298,6 +329,8 @@ def read_run_status(run_dir: Path, state: dict[str, str] | None = None) -> dict[
         marker = reconcile_closeout(run_dir, state)
     except (LifecycleError, OSError, UnicodeError) as error:
         return {"status": "invalid", "reason": str(error), "exit_code": 2}
+    if marker["stage"] == ABORTED_PREFLIGHT:
+        return {"status": "invalid", "reason": "preflight was aborted", "exit_code": 2}
     if marker["stage"] in _TERMINAL:
         block = Path(state["BUGSWEEP_REPO_ROOT"]) / ".bugsweep" / "state" / "closeout-blocked" / f"{state['BUGSWEEP_RUN_ID']}.json"
         if os.path.lexists(block):
@@ -308,7 +341,13 @@ def read_run_status(run_dir: Path, state: dict[str, str] | None = None) -> dict[
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("status", "terminal", "get", "init", "advance", "receipt", "observe-absence", "recover-absent"))
+    parser.add_argument(
+        "command",
+        choices=(
+            "status", "terminal", "get", "init", "advance", "receipt",
+            "observe-absence", "recover-absent", "require-preflight", "abort-preflight",
+        ),
+    )
     parser.add_argument("run_dir")
     parser.add_argument("key", nargs="?")
     parser.add_argument("--json", action="store_true")
@@ -326,12 +365,27 @@ def main(argv: list[str] | None = None) -> int:
         try:
             state = load_state(Path(args.run_dir) / "state.env")
             stage = reconcile_closeout(Path(args.run_dir), state)["stage"]
-            if stage in _TERMINAL:
+            if stage not in _NONTERMINAL:
                 print(stage)
                 return 0
             return 10
         except (LifecycleError, OSError, UnicodeError):
             return 2
+    if args.command == "require-preflight":
+        try:
+            _require_preflight_scope(_run_dir(Path(args.run_dir)))
+        except LifecycleError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+        return 0
+    if args.command == "abort-preflight":
+        try:
+            state = load_state(Path(args.run_dir) / "state.env")
+            record_preflight_abort(Path(args.run_dir), state)
+        except LifecycleError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+        return 0
     if args.command in {"init", "advance", "receipt", "observe-absence", "recover-absent"}:
         if args.key is None:
             return 2

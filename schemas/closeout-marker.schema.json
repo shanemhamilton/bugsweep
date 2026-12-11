@@ -7,7 +7,7 @@
   "required": ["schema_version", "stage", "identity"],
   "properties": {
     "schema_version": {"const": 1},
-    "stage": {"enum": ["PENDING_FINALIZATION", "PENDING_CLOSEOUT", "READY_FOR_CLEANUP", "WORKTREE_REMOVED", "BRANCH_REMOVED", "RECEIPT_PENDING", "COMPLETED_LANDED", "COMPLETED_RECORDED"]},
+    "stage": {"enum": ["PENDING_FINALIZATION", "PENDING_CLOSEOUT", "READY_FOR_CLEANUP", "WORKTREE_REMOVED", "BRANCH_REMOVED", "RECEIPT_PENDING", "COMPLETED_LANDED", "COMPLETED_RECORDED", "ABORTED_PREFLIGHT"]},
     "identity": {"$ref": "terminal-receipt.schema.json#/$defs/identity"}
   }
 }

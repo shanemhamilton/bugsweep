@@ -37,6 +37,16 @@ require_git_repo
   || die "run state belongs to a different repository"
 case "$BUGSWEEP_BRANCH" in bugsweep/*) ;; *) die "refusing non-bugsweep branch: $BUGSWEEP_BRANCH" ;; esac
 
+disposition="COMPLETED_RECORDED"
+if [ "$outcome" = landed ]; then disposition="COMPLETED_LANDED"; fi
+if preflight_error="$(python3 -B "$_lifecycle_py" require-preflight "$run_dir" 2>&1)"; then
+  :
+else
+  preflight_status=$?
+  [ "$preflight_status" -eq 2 ] && [ "$outcome" = recorded ] || die "$preflight_error"
+  disposition="ABORTED_PREFLIGHT"
+fi
+
 run_id="${BUGSWEEP_RUN_ID:-$BUGSWEEP_TS}"
 block_dir="${BUGSWEEP_REPO_ROOT}/.bugsweep/state/closeout-blocked"
 block_file="${block_dir}/${run_id}.json"
@@ -68,20 +78,29 @@ schema = json.loads((script_dir.parent / "schemas" / "run-summary.schema.json").
 jsonschema.Draft202012Validator(schema).validate(summary)
 PY
 
-# A crash after receipt fsync but before blocker removal is a completed
-# destructive closeout with unfinished bookkeeping. Reconcile only that tail;
-# never attempt branch/worktree removal again.
-if terminal_state="$(python3 -B "$_lifecycle_py" terminal "$run_dir" 2>/dev/null)"; then
-  expected_terminal="COMPLETED_RECORDED"
-  [ "$outcome" = landed ] && expected_terminal="COMPLETED_LANDED"
-  [ "$terminal_state" = "$expected_terminal" ] || die "terminal receipt outcome disagrees with requested closeout"
+finish_closeout() {
   rm -f "$block_file"
   rmdir "$block_dir" 2>/dev/null || true
   if ! grep -q '"event":"closeout"' "${run_dir}/ledger.jsonl" 2>/dev/null; then
-    printf '{"event":"closeout","outcome":"%s","branch_removed":true,"worktree_removed":true}\n' "$terminal_state" >> "${run_dir}/ledger.jsonl"
+    printf '{"event":"closeout","outcome":"%s","branch_removed":true,"worktree_removed":true}\n' "$disposition" >> "${run_dir}/ledger.jsonl"
   fi
-  echo "OUTCOME=$terminal_state"
+  echo "OUTCOME=$disposition"
+  if [ "$1" = cleanup ]; then
+    echo "BRANCH_REMOVED=$BUGSWEEP_BRANCH"
+    [ -z "${BUGSWEEP_WORKTREE:-}" ] || echo "WORKTREE_REMOVED=$BUGSWEEP_WORKTREE"
+  fi
+  if [ "$disposition" = ABORTED_PREFLIGHT ]; then
+    log "$preflight_error"
+    exit 2
+  fi
   exit 0
+}
+
+# A crash after durable disposition but before blocker removal leaves only
+# bookkeeping. Never attempt branch/worktree removal again in this case.
+if terminal_state="$(python3 -B "$_lifecycle_py" terminal "$run_dir" 2>/dev/null)"; then
+  [ "$terminal_state" = "$disposition" ] || die "terminal outcome disagrees with requested closeout"
+  finish_closeout reconcile
 fi
 
 branch_exists() { git show-ref --verify --quiet "refs/heads/$1"; }
@@ -280,9 +299,7 @@ try:
     from scripts._proof import validate_fix_proof, validate_fix_reverification, validate_suite_receipt
     from scripts._review_evidence import validate_review_set
     from scripts._execution import _capture_source_files
-    from scripts._terminal_lifecycle import _require_preflight_scope
     import jsonschema
-    _require_preflight_scope(run)
     def no_duplicate_object(pairs):
         value = {}
         for key, item in pairs:
@@ -375,11 +392,14 @@ PY
 if ! branch_exists "$BUGSWEEP_BRANCH"; then
   [ -z "${BUGSWEEP_WORKTREE:-}" ] || { [ ! -e "$BUGSWEEP_WORKTREE" ] && [ ! -L "$BUGSWEEP_WORKTREE" ]; } \
     || die "branch is gone but owned worktree remains: $BUGSWEEP_WORKTREE"
-  # Readback established both resources are absent.  Reconcile every durable
-  # crash boundary before any receipt is allowed; this does not delete or
-  # infer anything from a ledger entry.
-  python3 -B "$_lifecycle_py" recover-absent "$run_dir" confirmed >/dev/null
-  python3 - "$run_dir" "$BUGSWEEP_BRANCH" "$outcome" "$BUGSWEEP_ORIG_BRANCH" <<'PY'
+  if [ "$disposition" = ABORTED_PREFLIGHT ] && [ ! -e "${run_dir}/cleanup-authorization.json" ] \
+      && [ ! -L "${run_dir}/cleanup-authorization.json" ]; then
+    # Setup can stop before creating either resource. With no cleanup
+    # authorization to replay, confirm the summary has nothing to reconcile.
+    [ "$(summary_fixed_count)" = 0 ] && [ "$(summary_actionable)" = 0 ] \
+      || die "absent preflight resources have unresolved summary work"
+  else
+    python3 - "$run_dir" "$BUGSWEEP_BRANCH" "$outcome" "$BUGSWEEP_ORIG_BRANCH" <<'PY'
 import json, pathlib, subprocess, sys
 run, branch, outcome, target = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 auth = json.loads((run / "cleanup-authorization.json").read_text())
@@ -388,6 +408,8 @@ if not (auth.get("authorized") is True and auth.get("branch") == branch and auth
 if outcome == "landed":
     subprocess.run(["git", "merge-base", "--is-ancestor", auth["tip"], target], check=True)
 PY
+  fi
+  python3 -B "$_lifecycle_py" recover-absent "$run_dir" confirmed >/dev/null
 else
   if [ -n "${BUGSWEEP_WORKTREE:-}" ] && [ -d "$BUGSWEEP_WORKTREE" ]; then
     git -C "$BUGSWEEP_WORKTREE" diff --quiet \
@@ -452,18 +474,13 @@ branch_exists "$BUGSWEEP_BRANCH" && die "owned branch remains after cleanup: $BU
   || die "owned worktree remains after cleanup: $BUGSWEEP_WORKTREE"
 
 bash "${BUGSWEEP_SCRIPT_DIR}/state.sh" lease-release "$run_dir" >/dev/null 2>&1 || true
-state="COMPLETED_RECORDED"
-[ "$outcome" = "landed" ] && state="COMPLETED_LANDED"
 python3 -B "$_lifecycle_py" advance "$run_dir" RECEIPT_PENDING >/dev/null
 # branch_exists and the worktree check immediately above are the coordinator's
 # exact readback; persist them before a receipt can claim terminal completion.
 python3 -B "$_lifecycle_py" observe-absence "$run_dir" confirmed >/dev/null
-python3 -B "$_lifecycle_py" receipt "$run_dir" "$state" >/dev/null
-rm -f "$block_file"
-rmdir "$block_dir" 2>/dev/null || true
-printf '{"event":"closeout","outcome":"%s","branch_removed":true,"worktree_removed":true}\n' \
-  "$state" >> "${run_dir}/ledger.jsonl"
-echo "OUTCOME=$state"
-echo "BRANCH_REMOVED=$BUGSWEEP_BRANCH"
-[ -n "${BUGSWEEP_WORKTREE:-}" ] && echo "WORKTREE_REMOVED=$BUGSWEEP_WORKTREE"
-exit 0
+if [ "$disposition" = ABORTED_PREFLIGHT ]; then
+  python3 -B "$_lifecycle_py" abort-preflight "$run_dir" >/dev/null
+else
+  python3 -B "$_lifecycle_py" receipt "$run_dir" "$disposition" >/dev/null
+fi
+finish_closeout cleanup
