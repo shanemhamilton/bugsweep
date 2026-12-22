@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/shanemhamilton/bugsweep?sort=semver&label=release)](https://github.com/shanemhamilton/bugsweep/releases)
 [![License: MIT](https://img.shields.io/github/license/shanemhamilton/bugsweep)](LICENSE)
 
-Bugsweep is a skill for Claude Code and Codex. It investigates runtime bugs across a
+[Bugsweep](https://shanemhamilton.github.io/bugsweep/) is a skill for Claude Code and Codex. It investigates runtime bugs across a
 repository, challenges each finding, and can fix confirmed defects in an isolated
 worktree. It records unresolved work in the project's tracker and verifies cleanup of
 the exact temporary resources it owns.
